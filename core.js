@@ -111,6 +111,33 @@
     cur.order = cur.order.filter((k) => k !== key).concat(key);
     session.lastSet = nowMs === null ? null : { no: cur.no, key, at: nowMs };
     touch(session);
+    // 識別番号が、同じ記録の前の魚と同じなら、すぐ知らせる（applyUtterance が出来事に足す）
+    const f = session.fields.find((fd) => fd.key === key);
+    if (dupHits && f && f.type === 'id') {
+      const nos = findDuplicates(session, key, value, cur.no);
+      if (nos.length) dupHits.push({ type: 'duplicate', no: cur.no, key, label: f.label, value, dupNos: nos });
+    }
+  }
+
+  // 識別番号の重複：同じ記録（＝同じスプレッドシート）の中で、同じ番号の魚の No. を返す。
+  // 空欄と「タグ落ち」は重複とみなさない。
+  // 番号は書かれた文字がまったく同じときだけ重複とみなす（「217」と「0217」「6217」は別の番号。頭の 0 も番号の一部）。
+  // 英字の大文字・小文字だけはそろえる（声で入れると大文字になるが、手で「a12」と入れることがあるため）
+  function sameId(a, b) {
+    return String(a).trim().toUpperCase() === String(b).trim().toUpperCase();
+  }
+  function findDuplicates(session, key, value, exceptNo) {
+    if (value === '' || value === null || value === undefined || value === TAG_LOST) return [];
+    return session.rows
+      .filter((r) => r.no !== exceptNo && r.values[key] !== '' && r.values[key] !== undefined && r.values[key] !== TAG_LOST && sameId(r.values[key], value))
+      .map((r) => r.no);
+  }
+  // 確定した行に付ける「要確認」の印（例：「識別番号がNo.1と重複」）
+  function duplicateFlags(session, row) {
+    return session.fields.filter((f) => f.type === 'id').flatMap((f) => {
+      const nos = findDuplicates(session, f.key, row.values[f.key], row.no);
+      return nos.length ? [`${f.label}がNo.${nos.join('・')}と重複`] : [];
+    });
   }
 
   // 全部の項目が埋まったら1尾分として確定し、次の魚に進む。
@@ -201,7 +228,7 @@
       time: new Date().toISOString(),
     };
     for (const f of session.fields) if (!isFilled(row, f.key)) row.values[f.key] = '';
-    row.flags = checkRow(session, row);
+    row.flags = duplicateFlags(session, row).concat(checkRow(session, row));
     session.rows.push(row);
     session.current = emptyFish(nextNo(session));
     session.pending = false;
@@ -252,6 +279,9 @@
     const t = tokens[i];
     if (!t) return null;
     if (t.type === 'num') {
+      // 「ぜろ」「にひゃくじゅうなな」のように、頭の 0 だけが分かれて聞き取られたら、つなげる（0217）
+      const nx = tokens[i + 1];
+      if (/^0+$/.test(t.text) && nx && nx.type === 'num' && /^\d{2,}$/.test(nx.text)) return { value: t.text + nx.text, next: i + 2 };
       // 「1 2 3」のように1けたずつ間があいて聞き取られたら、1つの番号にまとめる
       if (/^\d$/.test(t.text)) {
         let j = i;
@@ -328,15 +358,19 @@
   }
 
   let nowMs = null;
+  let dupHits = null; // この発話で見つかった識別番号の重複
 
   // 1回の発話を処理する。戻り値は画面に知らせる出来事の一覧。
   // now（ミリ秒）を渡すと声の入力として扱い、間で分かれた数字をまとめ、全部そろっても確定待ちにする（画面が flushPending で確定する）
+  // 識別番号が前の魚と重なったら、{ type: 'duplicate', no, value, dupNos } を足す
   function applyUtterance(session, text, now) {
     nowMs = typeof now === 'number' ? now : null;
+    dupHits = [];
     try {
-      return applyUtteranceImpl(session, text);
+      return applyUtteranceImpl(session, text).concat(dupHits);
     } finally {
       nowMs = null;
+      dupHits = null;
     }
   }
 
@@ -466,7 +500,8 @@
     if (!row) return false;
     row.values = Object.assign({}, row.values, values);
     row.memo = memo;
-    row.flags = [];
+    // 外れ値の印は確認済みとして消す。識別番号の重複は事実なので、重なっているあいだは残す
+    row.flags = duplicateFlags(session, row);
     touch(session);
     return true;
   }
@@ -515,7 +550,7 @@
 
   const api = {
     PRESET_FIELDS, MERGE_MS, newSession, applyUtterance, flushPending, nextField, setCurrentValue, commitCurrent,
-    updateRow, deleteRow, checkRow, toTable, toCsv,
+    updateRow, deleteRow, checkRow, toTable, toCsv, findDuplicates,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.VoiceCore = api;

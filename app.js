@@ -324,6 +324,7 @@
     C.setCurrentValue(session, key, e.target.value.trim());
     changed();
     renderCurrent();
+    checkManualDuplicate(key, e.target.value.trim());
   });
   $('curFields').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || !e.target.dataset.key) return;
@@ -446,9 +447,11 @@
     if (!events.length) return;
     let commitRow = null;
     let error = null;
+    let dup = null;
     for (const ev of events) {
       if (ev.type === 'commit') commitRow = ev.row;
       if (ev.type === 'error') error = ev;
+      if (ev.type === 'duplicate') dup = ev;
     }
     changed();
     if (commitRow) freshNo = commitRow.no;
@@ -461,10 +464,16 @@
       return;
     }
     const last = events[events.length - 1];
-    if (commitRow && commitRow.flags && commitRow.flags.length) {
+    if (dup) {
+      // 前の魚が同じ発話で確定したときは、その値を読んでから重複を知らせる
+      const before = commitRow && session.options.readback
+        ? session.fields.map((f) => commitRow.values[f.key]).filter((v) => v !== '' && v !== undefined).join('。 ') + '。 '
+        : '';
+      warnDuplicate(dup.value, dup.dupNos, before);
+    } else if (commitRow && commitRow.flags && commitRow.flags.length) {
       beep('bad');
       showBanner(`No.${commitRow.no} 要確認：${commitRow.flags.join(' ')}（「とりけし」で直せます）`, 'bad');
-      speak(`確認。${commitRow.flags.join('、').replace(/？/g, '')}`);
+      speak(`確認。${commitRow.flags.join('、').replace(/？/g, '').replace(/No\./g, 'ナンバー')}`);
     } else if (commitRow) {
       beep('commit');
       showBanner(`No.${commitRow.no} 記録しました`, 'ok');
@@ -484,6 +493,21 @@
       beep('ok');
       hideBanner();
     }
+  }
+
+  // 識別番号の重複を、ブザー・画面のお知らせ・読み上げで知らせる（読み上げの設定に関係なく読む）
+  // 例：「⚠ 識別番号 217 は No.1 と重複しています」／「217は、ナンバー1と重複しています」
+  function warnDuplicate(value, nos, before) {
+    beep('bad');
+    showBanner(`⚠ 識別番号 ${value} は No.${nos.join('・No.')} と重複しています（違っていれば「とりけし」で言い直す）`, 'bad');
+    speak(`${before || ''}${value}は、${nos.map((n) => 'ナンバー' + n).join('と')}と重複しています`);
+  }
+  // 手で入れた識別番号も調べる
+  function checkManualDuplicate(key, value) {
+    const f = session.fields.find((fd) => fd.key === key);
+    if (!f || f.type !== 'id') return;
+    const nos = C.findDuplicates(session, key, value, session.current.no);
+    if (nos.length) warnDuplicate(value, nos);
   }
 
   function changed() {

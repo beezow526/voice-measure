@@ -97,8 +97,11 @@
     const re = /([〇零一二三四五六七八九十百千万\d]+)(?:点([〇零一二三四五六七八九\d]+))?/g;
     return s.replace(re, (m, intPart, decPart) => {
       if (/^\d+$/.test(intPart) && decPart === undefined) return m;
-      const intVal = /^\d+$/.test(intPart) ? Number(intPart) : kanjiIntToNumber(intPart);
-      if (decPart === undefined) return String(intVal);
+      // 頭の「ぜろ」「れい」「まる」は残す（タグ番号の「0217」が「217」にならないように。「217」と「0217」は別の番号）
+      const zeros = decPart === undefined ? (intPart.match(/^[〇零0]+(?=.)/) || [''])[0].replace(/./g, '0') : '';
+      const body = intPart.slice(zeros.length);
+      const intVal = /^\d+$/.test(body) ? Number(body) : kanjiIntToNumber(body);
+      if (decPart === undefined) return zeros + String(intVal);
       const dec = decPart.split('').map((c) => (c in KANJI_DIGIT ? KANJI_DIGIT[c] : c)).join('');
       return `${intVal}.${dec}`;
     });
