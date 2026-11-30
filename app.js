@@ -605,10 +605,10 @@
   // 1. ブラウザの Screen Wake Lock を使う（端末が勝手に外したら取り直す）
   // 2. それが使えない・失敗したときは、見えない無音の動画を流し続ける（動画の再生中は画面が消えない）
   //    iPhone で「ホーム画面に追加」して開いたときは、Wake Lock が効かないことがある（iOS 18.4 より前）ので、こちらを使う
-  // 3. iPhone・iPad は、Wake Lock が「取れた」と返しても実際には暗くなる・黙って外れることがあるので、
-  //    Wake Lock と動画を両方使い、10秒ごとに点検して、外れていたら取り直す
+  // 3. 10秒ごとに点検して、外れていたら取り直す
+  // ⚠ 動画は Wake Lock が効かないときだけ使う。iPhone で動画を流し続けると、ピッという音も読み上げも出なくなる
+  //    （2026-11-06 版で iPhone は常に動画も流すようにしたら、音が全部出なくなった）。読み上げのあいだも動画は止める
   const IOS_HOME_APP = window.navigator.standalone === true;
-  const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   let wakeLock = null;
   let wantAwake = false;
   let awakeVideo = null;
@@ -636,12 +636,12 @@
         }
       }
     }
-    if (locked && !IS_IOS) {
+    if (locked) {
       if (awakeVideo) awakeVideo.pause();
       return renderAwake('lock');
     }
-    const playing = await playAwakeVideo();
-    renderAwake(locked && playing ? 'both' : locked ? 'lock' : playing ? 'video' : 'fail');
+    if (speaking) return; // 読み上げ中は動画を流さない（終わったら流す）
+    renderAwake((await playAwakeVideo()) ? 'video' : 'fail');
   }
 
   // 10秒ごとに、Wake Lock が外れていないか・動画が止まっていないかを見て、取り直す
@@ -653,7 +653,7 @@
     }
     if (document.visibilityState !== 'visible') return;
     const lockLost = 'wakeLock' in navigator && !IOS_HOME_APP && (!wakeLock || wakeLock.released);
-    const videoStopped = (IS_IOS || awakeMode === 'video') && (!awakeVideo || awakeVideo.paused);
+    const videoStopped = awakeMode === 'video' && !speaking && (!awakeVideo || awakeVideo.paused);
     if (lockLost || videoStopped || awakeMode === 'fail') keepAwake();
   }
 
@@ -678,10 +678,10 @@
         if (v.duration <= 1) v.loop = true;
         else v.addEventListener('timeupdate', () => { if (v.currentTime > 0.5) v.currentTime = Math.random(); });
       });
-      // 音声認識や読み上げで iPhone が動画を止めることがあるので、止まったら流し直す
+      // 動画で画面を保っているときに端末が動画を止めたら、流し直す（読み上げ中は流さない）
       v.addEventListener('pause', () => {
-        if (wantAwake && document.visibilityState === 'visible' && (IS_IOS || awakeMode === 'video')) {
-          setTimeout(() => { if (wantAwake && v.paused) v.play().catch(() => {}); }, 300);
+        if (wantAwake && !speaking && document.visibilityState === 'visible' && awakeMode === 'video') {
+          setTimeout(() => { if (wantAwake && !speaking && awakeMode === 'video' && v.paused) v.play().catch(() => {}); }, 300);
         }
       });
       document.body.appendChild(v);
@@ -706,7 +706,7 @@
   function renderAwake(mode) {
     awakeMode = mode;
     // どの方法で保っているかも出す（L = Wake Lock、V = 動画）。iPhone で暗くなったときに、どちらが効いていないか見分けるため
-    const label = { lock: '☀ 画面ON L', video: '☀ 画面ON V', both: '☀ 画面ON LV' }[mode];
+    const label = { lock: '☀ 画面ON L', video: '☀ 画面ON V' }[mode];
     $('awakeState').hidden = !label;
     if (label) $('awakeState').textContent = label;
     const note = mode === 'fail'
@@ -721,7 +721,7 @@
   });
   // うまくいっていないときは、画面に触ったときに取り直す（動画の再生は、画面に触ったときのほうが通りやすい）
   $('measure').addEventListener('pointerdown', () => {
-    if (wantAwake && (awakeMode === 'fail' || awakeMode === '' || (awakeMode === 'lock' && IS_IOS) || ((IS_IOS || awakeMode === 'video') && awakeVideo && awakeVideo.paused))) keepAwake();
+    if (wantAwake && (awakeMode === 'fail' || awakeMode === '' || (awakeMode === 'video' && awakeVideo && awakeVideo.paused))) keepAwake();
   });
 
   // ---------- 読み上げと音 ----------
@@ -731,6 +731,8 @@
     if (!('speechSynthesis' in window) || !text) return;
     speaking = true;
     if (rec && running) try { rec.abort(); } catch (e) { /* 何もしない */ }
+    // 動画が流れていると、iPhone では読み上げの声が出ないので止めておく
+    if (awakeVideo && !awakeVideo.paused) awakeVideo.pause();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ja-JP';
     u.rate = 1.15;
@@ -740,6 +742,7 @@
       speaking = false;
       renderMic();
       if (wantListen) startRec();
+      if (wantAwake && awakeMode === 'video') keepAwake();
     };
     u.onend = finish;
     u.onerror = finish;
@@ -765,6 +768,8 @@
   }
   function beep(kind) {
     if (!audioCtx) return;
+    // iPhone はほかの音（動画など）が鳴ると、音の出口を止める（interrupted）ことがあるので、鳴らす前に戻す
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
     const tones = { ok: [[1200, 0.07]], commit: [[880, 0.08], [1320, 0.12]], bad: [[300, 0.18], [220, 0.25]] }[kind];
     let t = audioCtx.currentTime;
     for (const [freq, dur] of tones) {

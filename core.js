@@ -202,15 +202,39 @@
       const v = P.matchOption(t.text, field.options || []);
       return v === null ? null : { value: v, next: i + 1 };
     }
-    if (field.type === 'id') {
-      const t = tokens[i];
-      if (!t) return null;
-      // 「A」「12」のように英字と数字に分かれたら1つにする
-      if (t.type === 'word' && /^[a-z]{1,3}$/.test(t.text) && tokens[i + 1] && tokens[i + 1].type === 'num') {
-        return { value: (t.text + tokens[i + 1].text).toUpperCase(), next: i + 2 };
+    if (field.type === 'id') return consumeId(tokens, i);
+    return null;
+  }
+
+  // 識別番号に入れるのは「番号（123・A12）」か「タグ落ち」だけ。
+  // 「ー」「-」「えー」のような、聞き取りに混ざった記号や言いよどみは飛ばす（前は、これがそのまま識別番号に入っていた）
+  const TAG_LOST = 'タグ落ち';
+  const FILLER = /^(?:[ー\-‐−–—―~〜・]+|[えあんう]+ー*(?:と|っと)?|ええと|えっと|あの+ー*|その+ー*|うーん)$/;
+  const isTagLost = (s) => /^(?:たぐ|tag)\s*(?:落ち|おち|なし|無し|ない|無い|ろす|脱落)/.test(s);
+
+  function consumeId(tokens, i) {
+    while (i < tokens.length && tokens[i].type === 'word' && FILLER.test(tokens[i].text)) i++;
+    const t = tokens[i];
+    if (!t) return null;
+    if (t.type === 'num') {
+      // 「1 2 3」のように1けたずつ間があいて聞き取られたら、1つの番号にまとめる
+      if (/^\d$/.test(t.text)) {
+        let j = i;
+        let digits = '';
+        while (j < tokens.length && tokens[j].type === 'num' && /^\d$/.test(tokens[j].text)) digits += tokens[j++].text;
+        if (digits.length >= 2) return { value: digits, next: j };
       }
-      return { value: t.type === 'num' ? t.text : t.text.toUpperCase(), next: i + 1 };
+      return /^\d+$/.test(t.text) ? { value: t.text, next: i + 1 } : null;
     }
+    // 「タグ落ち」「タグなし」など（「タグ」「落ち」と分かれて聞き取られたときも）
+    const two = tokens[i + 1] && tokens[i + 1].type === 'word' ? t.text + tokens[i + 1].text : null;
+    if (isTagLost(t.text)) return { value: TAG_LOST, next: i + 1 };
+    if (two && isTagLost(two)) return { value: TAG_LOST, next: i + 2 };
+    // 「A」「12」のように英字と数字に分かれたら1つにする。「A12」のようにつながっていればそのまま
+    if (/^[a-z]{1,3}$/.test(t.text) && tokens[i + 1] && tokens[i + 1].type === 'num') {
+      return { value: (t.text + tokens[i + 1].text).toUpperCase(), next: i + 2 };
+    }
+    if (/^[a-z0-9-]+$/.test(t.text) && /\d/.test(t.text)) return { value: t.text.toUpperCase(), next: i + 1 };
     return null;
   }
 
@@ -290,6 +314,18 @@
     if (tryMerge(session, raw, events)) return events;
 
     const memo = P.parseMemo(raw);
+    // 「メモ タグ落ち」は、今の魚の識別番号が空なら、識別番号に「タグ落ち」を入れる
+    // （メモにするだけだと識別番号が空のまま残り、次に言った体長が識別番号に入ってしまうため）
+    const idField = session.fields.find((f) => f.type === 'id');
+    const tagLostMemo = memo !== null && idField && isTagLost(P.normalize(memo).replace(/\s/g, ''));
+    // 確定待ちの魚にはもう識別番号が入っているので、「タグ落ち」は次の魚のこととして、先に確定する
+    if (tagLostMemo && session.pending) commit(session, events);
+    if (tagLostMemo && !isFilled(session.current, idField.key)) {
+      setValue(session, idField.key, TAG_LOST);
+      events.push({ type: 'set', key: idField.key, label: idField.label, value: TAG_LOST });
+      commitIfComplete(session, events);
+      return events;
+    }
     if (memo !== null) {
       const target = session.current.order.length || !session.rows.length ? session.current : session.rows[session.rows.length - 1];
       target.memo = target.memo ? `${target.memo} ${memo}` : memo;
