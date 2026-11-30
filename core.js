@@ -146,6 +146,34 @@
     return n > 0 && n < Math.pow(10, zeros) ? prev + n : null;
   }
 
+  // 1けたの数字の続きなら、つなげた数値を返す（例：「3」→「5.3」で 35.3、「3」→「十五点三」で 35.3）。
+  // 話の途中の間で「35.3」が「3」と「5.3」に分かれて届くため。
+  // 長さ・重さの項目だけ。それまでの魚と比べて1けたがふつうの値（稚魚など）なら、つながない
+  function joinDigit(session, field, prev, raw) {
+    if (field.kind !== 'length' && field.kind !== 'weight') return null;
+    if (!Number.isInteger(prev) || prev < 1 || prev > 9) return null;
+    const tokens = P.tokenize(raw);
+    if (tokens.length !== 1 || tokens[0].type !== 'num' || tokens[0].unit) return null;
+    const n = tokens[0].value;
+    const s = P.normalize(raw).replace(/\s/g, '');
+    let v = null;
+    if (/^(?:十|じゅう|じゅっ|じっ)/.test(s)) {
+      if (n >= 10 && n < 20) v = Math.round((prev * 10 + n - 10) * 1e6) / 1e6; // 「さん」+「じゅうごてんさん」
+    } else if (/^\d(?:\.\d+)?$/.test(tokens[0].text)) {
+      v = Number(`${prev}${tokens[0].text}`); // 「3」+「5.3」
+    }
+    if (v === null) return null;
+    // 1尾でも前の記録があれば、それと比べる（稚魚の記録で「4」→「1.2」（体長 4・体重 1.2）をつながないように）。
+    // 1尾目は比べる相手がないのでつなぐ（確定後の読み上げで気づいたら「とりけし」で直す）
+    const others = session.rows.map((r) => r.values[field.key]).filter((x) => typeof x === 'number' && x > 0);
+    if (others.length) {
+      const med = median(others);
+      const normal = (x) => x <= med * VALUE_RATIO && x >= med / VALUE_RATIO;
+      if (normal(prev) || !normal(v)) return null;
+    }
+    return v;
+  }
+
   function tryMerge(session, raw, events) {
     const last = session.lastSet;
     const cur = session.current;
@@ -153,7 +181,8 @@
     if (last.no !== cur.no || cur.order[cur.order.length - 1] !== last.key) return false;
     const field = session.fields.find((f) => f.key === last.key);
     if (!field || field.type !== 'number') return false;
-    const v = mergeNumber(cur.values[last.key], raw);
+    let v = mergeNumber(cur.values[last.key], raw);
+    if (v === null) v = joinDigit(session, field, cur.values[last.key], raw);
     if (v === null) return false;
     cur.values[last.key] = v;
     last.at = nowMs;
@@ -210,7 +239,13 @@
   // 「ー」「-」「えー」のような、聞き取りに混ざった記号や言いよどみは飛ばす（前は、これがそのまま識別番号に入っていた）
   const TAG_LOST = 'タグ落ち';
   const FILLER = /^(?:[ー\-‐−–—―~〜・]+|[えあんう]+ー*(?:と|っと)?|ええと|えっと|あの+ー*|その+ー*|うーん)$/;
-  const isTagLost = (s) => /^(?:たぐ|tag)\s*(?:落ち|おち|なし|無し|ない|無い|ろす|脱落)/.test(s);
+  // 「タグ落ち」は、地名や名字に聞き間違えられやすい（「田子内」「田子越智」「たごうち」「タコ落ち」など）ので、
+  // 「た(ぐ/ご/こ) ＋ (おち/うち/越智/内/落ち)」の形はタグ落ちとみなす。聞き間違えにくい「ロスト」「番号なし」でもよい。
+  // 識別番号で言うのは「番号」か「タグ落ち」だけなので、取り違えはまず起きない。ほかの聞き間違いが見つかったら、ここに足す
+  const TAG_HEAD = '(?:たぐ|たっぐ|だぐ|たご|たこ|tag|田子|田後|田古|多胡|多古|多呉|蛸|凧)';
+  const TAG_TAIL = '(?:落ち|落|おち|おっち|越智|越|うち|内|打ち|討ち|なし|無し|ない|無い|ろす|脱落)';
+  const TAG_LOST_RE = new RegExp(`^(?:${TAG_HEAD}${TAG_TAIL}|ろすと|番号(?:なし|無し)|ばんごう(?:なし|無し))`);
+  const isTagLost = (s) => TAG_LOST_RE.test(s);
 
   function consumeId(tokens, i) {
     while (i < tokens.length && tokens[i].type === 'word' && FILLER.test(tokens[i].text)) i++;
@@ -317,7 +352,9 @@
     // 「メモ タグ落ち」は、今の魚の識別番号が空なら、識別番号に「タグ落ち」を入れる
     // （メモにするだけだと識別番号が空のまま残り、次に言った体長が識別番号に入ってしまうため）
     const idField = session.fields.find((f) => f.type === 'id');
-    const tagLostMemo = memo !== null && idField && isTagLost(P.normalize(memo).replace(/\s/g, ''));
+    // 「タグ落ち」「番号なし」だけを言ったとき（数字なし）も同じ。「番号なし」が「番号」＋「なし」と読まれないよう、先に見る
+    const tagText = P.normalize(memo !== null ? memo : raw).replace(/\s/g, '');
+    const tagLostMemo = idField && !/\d/.test(tagText) && isTagLost(tagText);
     // 確定待ちの魚にはもう識別番号が入っているので、「タグ落ち」は次の魚のこととして、先に確定する
     if (tagLostMemo && session.pending) commit(session, events);
     if (tagLostMemo && !isFilled(session.current, idField.key)) {
