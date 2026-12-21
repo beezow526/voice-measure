@@ -10,6 +10,13 @@
   // Android の Chrome は、連続モードだと「それまでに話した分をつなげた文字」を毎回送ってくる（555 → 555555 → …）。
   // そのため Android では1回話すごとに聞き取りを区切る
   const IS_ANDROID = /Android/i.test(navigator.userAgent);
+  const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  // パソコン（Windows の Chrome など）は、話し終わってから「確定」が届くまでが長く、値が入るのが遅れる。
+  // そこで、途中の文字（「…」付き）が数字だけで EARLY_STOP_MS 変わらなければ、聞き取りを止めて、その場で確定させる
+  // （止めると、それまでの声で確定した文字がすぐ届く。止まったら自動でつなぎ直す）。スマホ・タブレットは今のまま
+  const EARLY_STOP = !IS_ANDROID && !IS_IOS;
+  const EARLY_STOP_MS = 500;
+  const P = window.VoiceParse;
 
   // ---------- 端末への保存（localStorage） ----------
   const store = {
@@ -544,12 +551,17 @@
     rec.maxAlternatives = 5;
     const done = new Set(); // 同じ結果を何度も返すことがあるので、処理した番号を覚える
     let prevFinal = '';     // この聞き取りで前に確定した文字（つなげて送られてきたときに、新しい部分だけを取り出す）
+    const me = rec;
+    let stableTimer = null; // パソコンで、途中の文字が変わらないまま EARLY_STOP_MS たったら確定させる
+    let lastInterim = '';
     rec.onstart = () => { running = true; renderMic(); };
     rec.onresult = (e) => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         if (r.isFinal) {
+          clearTimeout(stableTimer);
+          lastInterim = '';
           if (done.has(i)) continue;
           done.add(i);
           const full = Array.from(r).map((a) => a.transcript.trim()).filter(Boolean);
@@ -562,6 +574,16 @@
         }
       }
       if (interim) $('heard').textContent = interim + ' …';
+      // 数字だけの途中の文字なら、変わらないまま EARLY_STOP_MS たったところで止めて確定させる。
+      // 言葉（「メモ …」「タグ落ち」など）は言いかけで切れると困るので、ふつうに確定を待つ
+      if (EARLY_STOP && interim.trim() !== lastInterim) {
+        lastInterim = interim.trim();
+        clearTimeout(stableTimer);
+        const tk = lastInterim ? P.tokenize(lastInterim) : [];
+        if (tk.length && tk.every((t) => t.type === 'num')) {
+          stableTimer = setTimeout(() => { try { me.stop(); } catch (err) { /* 何もしない */ } }, EARLY_STOP_MS);
+        }
+      }
     };
     rec.onerror = (e) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -575,6 +597,7 @@
       }
     };
     rec.onend = () => {
+      clearTimeout(stableTimer);
       running = false;
       renderMic();
       // 黙っていると止まるので、聞き取り中のあいだは自動でつなぎ直す
