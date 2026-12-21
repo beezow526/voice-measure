@@ -18,6 +18,21 @@
   const EARLY_STOP_MS = 500;
   const P = window.VoiceParse;
 
+  // 時刻表示（URL の最後に ?debug=1 を付けて開くと、測定画面の下に、聞き取り・確定・読み上げの時刻が出る）。
+  // どこで時間がかかっているかを、離れた所から確かめるため
+  const DEBUG = /[?&]debug=1/.test(location.search);
+  function dlog(msg) {
+    if (!DEBUG) return;
+    let box = document.getElementById('debugLog');
+    if (!box) {
+      box = document.createElement('pre');
+      box.id = 'debugLog';
+      box.style.cssText = 'font-size:12px;line-height:1.4;max-height:40vh;overflow:auto;background:#111;color:#cfe;padding:8px;margin:12px 16px;border-radius:8px;white-space:pre-wrap;';
+      (document.querySelector('#measure .left') || document.body).appendChild(box);
+    }
+    box.textContent = `${(performance.now() / 1000).toFixed(2)}秒  ${msg}\n` + box.textContent.split('\n').slice(0, 80).join('\n');
+  }
+
   // ---------- 端末への保存（localStorage） ----------
   const store = {
     get(key, fallback) {
@@ -452,6 +467,7 @@
   function handleEvents(events) {
     schedulePending();
     if (!events.length) return;
+    if (DEBUG) dlog('記録：' + events.map((e) => e.type === 'set' ? `${e.label}=${e.value}` : e.type === 'commit' ? `No.${e.row.no} 確定` : e.type).join(' / '));
     let commitRow = null;
     let error = null;
     let dup = null;
@@ -554,7 +570,7 @@
     const me = rec;
     let stableTimer = null; // パソコンで、途中の文字が変わらないまま EARLY_STOP_MS たったら確定させる
     let lastInterim = '';
-    rec.onstart = () => { running = true; renderMic(); };
+    rec.onstart = () => { running = true; renderMic(); dlog('聞き取り開始'); };
     rec.onresult = (e) => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -563,6 +579,7 @@
           clearTimeout(stableTimer);
           lastInterim = '';
           if (done.has(i)) continue;
+          dlog(`確定「${r[0].transcript}」`);
           done.add(i);
           const full = Array.from(r).map((a) => a.transcript.trim()).filter(Boolean);
           // つなげて送ってくるのは Android だけ。iPhone で同じ数字を続けて言ったときに消さないように、Android のときだけ取り出す
@@ -578,10 +595,11 @@
       // 言葉（「メモ …」「タグ落ち」など）は言いかけで切れると困るので、ふつうに確定を待つ
       if (EARLY_STOP && interim.trim() !== lastInterim) {
         lastInterim = interim.trim();
+        if (lastInterim) dlog(`途中「${lastInterim}」`);
         clearTimeout(stableTimer);
         const tk = lastInterim ? P.tokenize(lastInterim) : [];
         if (tk.length && tk.every((t) => t.type === 'num')) {
-          stableTimer = setTimeout(() => { try { me.stop(); } catch (err) { /* 何もしない */ } }, EARLY_STOP_MS);
+          stableTimer = setTimeout(() => { dlog('0.5秒変わらないので確定させる'); try { me.stop(); } catch (err) { /* 何もしない */ } }, EARLY_STOP_MS);
         }
       }
     };
@@ -597,6 +615,7 @@
       }
     };
     rec.onend = () => {
+      dlog('聞き取り終了');
       clearTimeout(stableTimer);
       running = false;
       renderMic();
@@ -774,6 +793,9 @@
   // ---------- 読み上げと音 ----------
   // 読み上げ中は認識を止める（自分の声を数字として拾わないように）
   let speakGuard = null;
+  // 読み上げ中の文を持っておく。パソコンの Chrome は、持っていないと途中で片付けてしまい、
+  // 読み上げが終わった合図（onend）が届かず、聞き取りの再開が念のための待ち時間まで遅れる
+  let speakingUtterance = null;
   function speak(text) {
     if (!('speechSynthesis' in window) || !text) return;
     speaking = true;
@@ -781,20 +803,31 @@
     // 動画が流れていると、iPhone では読み上げの声が出ないので止めておく
     if (awakeVideo && !awakeVideo.paused) awakeVideo.pause();
     const u = new SpeechSynthesisUtterance(text);
+    speakingUtterance = u;
     u.lang = 'ja-JP';
     u.rate = 1.15;
-    const finish = () => {
-      clearTimeout(speakGuard);
+    dlog(`読み上げ開始「${text}」`);
+    const finish = (why) => {
+      clearInterval(speakGuard);
       if (!speaking) return;
+      dlog(`読み上げ終了（${why}）`);
       speaking = false;
+      speakingUtterance = null;
       renderMic();
       if (wantListen) startRec();
       if (wantAwake && awakeMode === 'video') keepAwake();
     };
-    u.onend = finish;
-    u.onerror = finish;
-    clearTimeout(speakGuard);
-    speakGuard = setTimeout(finish, 8000);
+    u.onend = () => finish('合図あり');
+    u.onerror = () => finish('エラー');
+    // 合図が来なくても、読み上げが実際に止まったら聞き取りを再開する（0.25 秒ごとに見る。前は一律 8 秒待っていた）。
+    // 時間で決めると、読み上げの途中で聞き取りが始まり、読み上げの声を数字として拾うおそれがあるので、止まったことを確かめる
+    clearInterval(speakGuard);
+    const t0 = Date.now();
+    speakGuard = setInterval(() => {
+      const past = Date.now() - t0;
+      if (past > 600 && !speechSynthesis.speaking && !speechSynthesis.pending) finish('合図なし・読み上げが止まった');
+      else if (past > 15000) finish('時間切れ');
+    }, 250);
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   }
