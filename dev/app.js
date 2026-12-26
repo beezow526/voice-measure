@@ -25,6 +25,14 @@
   // 時刻表示（URL の最後に ?debug=1 を付けて開くと、測定画面の下に、聞き取り・確定・読み上げの時刻が出る）。
   // どこで時間がかかっているかを、離れた所から確かめるため
   const DEBUG = /[?&]debug=1/.test(location.search);
+  // 読み上げの試し用の切り替え（URL に ?tts=nocancel や ?tts=keeprec を付ける。何も付けなければ今までどおり）。
+  // iPhone で読み上げの声が出るまでが遅れる（記録を続けるほど長くなる）原因を確かめるため
+  //   nocancel: 読み上げ中でないときは speechSynthesis.cancel() を呼ばない（iPhone は cancel の直後の読み上げが遅れることがある）
+  //   keeprec : iPhone では聞き取りを止めずに読み上げる（マイク→音を出す側への切り替えを起こさない）。
+  //             読み上げ中の結果は捨て、読み上げが終わったら聞き取りを始め直す（読み上げの声を拾った途中の結果も捨てるため）
+  const TTS_OPT = ((location.search.match(/[?&]tts=([^&]+)/) || [])[1] || '').split(',');
+  const TTS_NOCANCEL = TTS_OPT.includes('nocancel');
+  const TTS_KEEPREC = TTS_OPT.includes('keeprec') && IS_IOS;
   function dlog(msg) {
     if (!DEBUG) return;
     let box = document.getElementById('debugLog');
@@ -853,7 +861,7 @@
     if (!('speechSynthesis' in window) || !text) return;
     speaking = true;
     // 始めたばかりで、まだ始まっていない聞き取りも止める（前は動いているときだけ止めていた）
-    if (rec) {
+    if (rec && !TTS_KEEPREC) {
       if (running) dlog('読み上げのため聞き取りを止める');
       try { rec.abort(); } catch (e) { /* 何もしない */ }
     }
@@ -863,7 +871,7 @@
     speakingUtterance = u;
     u.lang = 'ja-JP';
     u.rate = 1.15;
-    dlog(`読み上げ開始「${text}」（画面ON ${awakeMode || 'なし'}${awakeVideo ? (awakeVideo.paused ? '・動画停止' : '・動画再生中') : ''}）`);
+    dlog(`読み上げ開始「${text}」（画面ON ${awakeMode || 'なし'}${awakeVideo ? (awakeVideo.paused ? '・動画停止' : '・動画再生中') : ''}${TTS_OPT[0] ? '・tts=' + TTS_OPT.join(',') : ''}）`);
     const finish = (why) => {
       // 次の読み上げに取り消された文の「終わった・エラー」の知らせは無視する。
       // 前は、この知らせで次の文の読み上げ中に聞き取りが始まり、読み上げの声（「体重、取り消し」）を拾って取り消しが続いた
@@ -874,7 +882,11 @@
       speaking = false;
       speakingUtterance = null;
       renderMic();
-      if (wantListen) startRec();
+      if (TTS_KEEPREC && rec && running) {
+        // 聞き取りを止めずに読み上げたので、読み上げの声を拾った途中の結果ごと捨てて始め直す（終わったら自動でつなぎ直す）
+        dlog('読み上げが終わったので聞き取りを始め直す');
+        try { rec.abort(); } catch (e) { /* 何もしない */ }
+      } else if (wantListen) startRec();
       if (wantAwake && awakeMode === 'video') keepAwake();
     };
     // 時刻表示：声が実際に出始めた時刻・読んでいる場所（iPhone で「終わった」の合図が遅れる原因を調べるため）
@@ -895,7 +907,7 @@
       if (past > 600 && !speechSynthesis.speaking && !speechSynthesis.pending) finish('合図なし・読み上げが止まった');
       else if (past > 15000) finish('時間切れ');
     }, 250);
-    speechSynthesis.cancel();
+    if (!TTS_NOCANCEL || speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     speechSynthesis.speak(u);
   }
 

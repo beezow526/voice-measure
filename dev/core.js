@@ -216,18 +216,22 @@
 
   // 1回の聞き取りの中で「2 8.5」のように分かれた数字をつなぐ（28.5）。
   // iPhone は「にーはちてんご」を「2 8.5」と書くことがある（「にじゅうはちてんご」なら 28.5 になる）。
-  // 別々に届いたとき（「2」→「8.5」）の joinDigit と同じ決まり：長さ・重さの項目だけ、1けた＋1けた（小数あり）だけ
+  // 別々に届いたとき（「2」→「8.5」）の joinDigit と同じ決まり：長さ・重さの項目だけ、1けた＋1けた（小数あり）だけ。
+  // 「654.5」が「65 4.5」と分かれることもある（体重で起きた）。2けた以上＋「1けた.小数」は、前の魚がいて、
+  // くらべて「65 では小さすぎ、654.5 なら普通」のときだけつなぐ（1尾目は「25 3.5」（体長 25・体重 3.5）と見分けられない）
   const DASH = /^[ー\-‐−–—―~〜・]+$/;
   function joinSplitDigit(session, field, tokens, i) {
     if (field.type !== 'number' || (field.kind !== 'length' && field.kind !== 'weight')) return null;
     let j = i;
     while (j < tokens.length && tokens[j].type !== 'num') j++;
     const a = tokens[j];
-    if (!a || a.unit || !/^\d$/.test(a.text)) return null;
+    if (!a || a.unit || !/^\d+$/.test(a.text)) return null;
+    const multi = a.text.length > 1;
     let k = j + 1;
     while (k < tokens.length && tokens[k].type === 'word' && DASH.test(tokens[k].text)) k++;
     const b = tokens[k];
-    if (!b || b.type !== 'num' || !/^\d(?:\.\d+)?$/.test(b.text)) return null;
+    if (!b || b.type !== 'num' || !(multi ? /^\d\.\d+$/ : /^\d(?:\.\d+)?$/).test(b.text)) return null;
+    if (multi && !session.rows.some((r) => typeof r.values[field.key] === 'number' && r.values[field.key] > 0)) return null;
     const v = P.convertUnit(Number(`${a.text}${b.text}`), b.unit, field.unit);
     return joinPlausible(session, field, a.value, v) ? { value: v, next: k + 1 } : null;
   }
@@ -441,6 +445,13 @@
     const cmd = P.parseCommand(raw);
     if (cmd === 'undo') {
       undo(session, events);
+      return events;
+    }
+    // 「点5」のように小数点から始まり、つなぐ相手（直前の値）がないときは、記録せずに知らせる。
+    // 「654.5」の頭が聞き取れず「点5」だけが届くことがある（iPhone）。前は 5 が入っていた
+    if (/^(?:点|てん|\.)/.test(P.normalize(raw))) {
+      const f = nextField(session);
+      events.push({ type: 'error', message: `${f ? f.label + 'の値が' : ''}聞き取れません（小数点の前の数字が聞き取れませんでした。もう一度言ってください）`, heard: raw });
       return events;
     }
     // 確定待ちのところに次の発話が来たら、先に確定してから処理する
