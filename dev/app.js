@@ -33,16 +33,52 @@
   const TTS_OPT = ((location.search.match(/[?&]tts=([^&]+)/) || [])[1] || '').split(',');
   const TTS_NOCANCEL = TTS_OPT.includes('nocancel');
   const TTS_KEEPREC = TTS_OPT.includes('keeprec') && IS_IOS;
+  // 時刻表示は全部覚えておき（2000行まで）、画面には新しい80行だけ出す。
+  // iPhone では長い文字を選んでコピーしにくいので、「まとめをコピー」「全部コピー」のボタンを付ける
+  const dbgLines = [];
+  const dbgSummary = []; // 読み上げ1回ごとの「声が出るまで・終わるまで」の秒数
   function dlog(msg) {
     if (!DEBUG) return;
     let box = document.getElementById('debugLog');
     if (!box) {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'margin:12px 16px;';
+      wrap.innerHTML = '<div style="display:flex;gap:8px;margin-bottom:6px;"><button type="button" id="dbgCopySum">📋 まとめをコピー</button><button type="button" id="dbgCopyAll">📋 全部コピー</button></div>';
       box = document.createElement('pre');
       box.id = 'debugLog';
-      box.style.cssText = 'font-size:12px;line-height:1.4;max-height:40vh;overflow:auto;background:#111;color:#cfe;padding:8px;margin:12px 16px;border-radius:8px;white-space:pre-wrap;';
-      (document.querySelector('#measure .left') || document.body).appendChild(box);
+      box.style.cssText = 'font-size:12px;line-height:1.4;max-height:40vh;overflow:auto;background:#111;color:#cfe;padding:8px;margin:0;border-radius:8px;white-space:pre-wrap;';
+      wrap.appendChild(box);
+      (document.querySelector('#measure .left') || document.body).appendChild(wrap);
+      wrap.querySelector('#dbgCopySum').addEventListener('click', () => copyText(debugSummaryText()));
+      wrap.querySelector('#dbgCopyAll').addEventListener('click', () => copyText(debugSummaryText() + '\n\n---- 時刻表示（古い順）----\n' + dbgLines.join('\n')));
     }
-    box.textContent = `${(performance.now() / 1000).toFixed(2)}秒  ${msg}\n` + box.textContent.split('\n').slice(0, 80).join('\n');
+    dbgLines.push(`${(performance.now() / 1000).toFixed(2)}秒  ${msg}`);
+    if (dbgLines.length > 2000) dbgLines.shift();
+    box.textContent = dbgLines.slice(-80).reverse().join('\n');
+  }
+  function debugSummaryText() {
+    return [
+      `版 ${APP_VERSION} ${IS_IOS ? 'iPhone/iPad' : IS_ANDROID ? 'Android' : 'PC'} tts=${TTS_OPT.join(',') || 'なし'} 画面ON ${awakeMode || 'なし'}`,
+      navigator.userAgent,
+      '---- 読み上げ（開始から：声が出るまで / 終わるまで）----',
+    ].concat(dbgSummary.length ? dbgSummary : ['（まだ読み上げていません）']).join('\n');
+  }
+  // 端末のクリップボードにコピーする（使えないときは、選んでコピーできる欄を出す）
+  function copyText(text) {
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'width:100%;height:30vh;font-size:12px;';
+      document.getElementById('debugLog').before(ta);
+      ta.focus();
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { /* 何もしない */ }
+      showBanner(ok ? 'コピーしました' : '自動でコピーできませんでした。出てきた欄の文字を長押しして「すべてを選択」→「コピー」してください', ok ? 'ok' : 'bad');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showBanner('コピーしました。LINE やメールに貼り付けてください', 'ok'), fallback);
+    } else fallback();
   }
 
   // ---------- 端末への保存（localStorage） ----------
@@ -872,6 +908,8 @@
     u.lang = 'ja-JP';
     u.rate = 1.15;
     dlog(`読み上げ開始「${text}」（画面ON ${awakeMode || 'なし'}${awakeVideo ? (awakeVideo.paused ? '・動画停止' : '・動画再生中') : ''}${TTS_OPT[0] ? '・tts=' + TTS_OPT.join(',') : ''}）`);
+    const tStart = performance.now();
+    let tVoice = null; // 実際に読み進めた最初の時刻（「読み上げ中 ○文字目」の最初）
     const finish = (why) => {
       // 次の読み上げに取り消された文の「終わった・エラー」の知らせは無視する。
       // 前は、この知らせで次の文の読み上げ中に聞き取りが始まり、読み上げの声（「体重、取り消し」）を拾って取り消しが続いた
@@ -879,6 +917,10 @@
       clearInterval(speakGuard);
       if (!speaking) return;
       dlog(`読み上げ終了（${why}）`);
+      if (DEBUG) {
+        const sec = (t) => (t === null ? '―' : ((t - tStart) / 1000).toFixed(1) + '秒');
+        dbgSummary.push(`${(tStart / 1000).toFixed(0)}秒〜 声まで ${sec(tVoice)} / 終わりまで ${sec(performance.now())}（${why}）「${text.slice(0, 14)}${text.length > 14 ? '…' : ''}」`);
+      }
       speaking = false;
       speakingUtterance = null;
       renderMic();
@@ -892,7 +934,10 @@
     // 時刻表示：声が実際に出始めた時刻・読んでいる場所（iPhone で「終わった」の合図が遅れる原因を調べるため）
     if (DEBUG) {
       u.onstart = () => dlog('読み上げの声が出始めた');
-      u.onboundary = (e) => dlog(`読み上げ中 ${e.charIndex}文字目`);
+      u.onboundary = (e) => {
+        if (tVoice === null) tVoice = performance.now();
+        dlog(`読み上げ中 ${e.charIndex}文字目`);
+      };
     }
     u.onend = () => finish('合図あり');
     u.onerror = () => finish('エラー');
