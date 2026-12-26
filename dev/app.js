@@ -863,7 +863,7 @@
     speakingUtterance = u;
     u.lang = 'ja-JP';
     u.rate = 1.15;
-    dlog(`読み上げ開始「${text}」`);
+    dlog(`読み上げ開始「${text}」（画面ON ${awakeMode || 'なし'}${awakeVideo ? (awakeVideo.paused ? '・動画停止' : '・動画再生中') : ''}）`);
     const finish = (why) => {
       // 次の読み上げに取り消された文の「終わった・エラー」の知らせは無視する。
       // 前は、この知らせで次の文の読み上げ中に聞き取りが始まり、読み上げの声（「体重、取り消し」）を拾って取り消しが続いた
@@ -877,6 +877,11 @@
       if (wantListen) startRec();
       if (wantAwake && awakeMode === 'video') keepAwake();
     };
+    // 時刻表示：声が実際に出始めた時刻・読んでいる場所（iPhone で「終わった」の合図が遅れる原因を調べるため）
+    if (DEBUG) {
+      u.onstart = () => dlog('読み上げの声が出始めた');
+      u.onboundary = (e) => dlog(`読み上げ中 ${e.charIndex}文字目`);
+    }
     u.onend = () => finish('合図あり');
     u.onerror = () => finish('エラー');
     // 合図が来なくても、読み上げが実際に止まったら聞き取りを再開する（0.25 秒ごとに見る。前は一律 8 秒待っていた）。
