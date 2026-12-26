@@ -577,7 +577,11 @@
   let speaking = false;
 
   function startRec() {
-    if (!SR || !wantListen || speaking || running) return;
+    if (!SR || !wantListen || speaking || running) {
+      // 時刻表示：始めなかった理由（iPhone で聞き取りの再開が遅れる原因を調べるため）
+      if (DEBUG && SR && wantListen) dlog(`聞き取りを始めない（${speaking ? '読み上げ中' : '前の聞き取りがまだ終わっていない'}）`);
+      return;
+    }
     rec = new SR();
     rec.lang = 'ja-JP';
     rec.continuous = !IS_ANDROID;
@@ -603,7 +607,10 @@
     };
     rec.onresult = (e) => {
       // 置いていかれた古い聞き取りや、読み上げ中に届いた結果は使わない（読み上げの声を拾ったものかもしれないため）
-      if (me !== rec || speaking) return;
+      if (me !== rec || speaking) {
+        dlog(`結果を使わない（${me !== rec ? '古い聞き取り' : '読み上げ中'}）`);
+        return;
+      }
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
@@ -635,7 +642,13 @@
         }
       }
     };
+    // 時刻表示：マイクが実際に音を拾い始めた・声が聞こえた時刻（iPhone は始まってから音を拾うまでが遅いことがある）
+    if (DEBUG) {
+      rec.onaudiostart = () => dlog('マイクが音を拾い始めた');
+      rec.onspeechstart = () => dlog('声が聞こえた');
+    }
     rec.onerror = (e) => {
+      dlog(`聞き取りのエラー（${e.error}）`);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         wantListen = false;
         // iPhone の Safari の音声認識は、iPhone の「音声入力」を借りている。Safari でマイクを許可していても、
@@ -654,7 +667,7 @@
       }
     };
     rec.onend = () => {
-      dlog('聞き取り終了');
+      dlog(me !== rec ? '聞き取り終了（古い聞き取り）' : '聞き取り終了');
       clearTimeout(stableTimer);
       if (me !== rec) return; // 古い聞き取りが終わっただけ（今の聞き取りの状態は変えない）
       running = false;
@@ -840,7 +853,10 @@
     if (!('speechSynthesis' in window) || !text) return;
     speaking = true;
     // 始めたばかりで、まだ始まっていない聞き取りも止める（前は動いているときだけ止めていた）
-    if (rec) try { rec.abort(); } catch (e) { /* 何もしない */ }
+    if (rec) {
+      if (running) dlog('読み上げのため聞き取りを止める');
+      try { rec.abort(); } catch (e) { /* 何もしない */ }
+    }
     // 動画が流れていると、iPhone では読み上げの声が出ないので止めておく
     if (awakeVideo && !awakeVideo.paused) awakeVideo.pause();
     const u = new SpeechSynthesisUtterance(text);
@@ -869,6 +885,8 @@
     const t0 = Date.now();
     speakGuard = setInterval(() => {
       const past = Date.now() - t0;
+      // 時刻表示：読み上げが長引いているときは、1秒ごとにブラウザの状態を出す
+      if (DEBUG && past > 2000 && past % 1000 < 250) dlog(`読み上げ待ち ${(past / 1000).toFixed(0)}秒（speaking=${speechSynthesis.speaking} pending=${speechSynthesis.pending}）`);
       if (past > 600 && !speechSynthesis.speaking && !speechSynthesis.pending) finish('合図なし・読み上げが止まった');
       else if (past > 15000) finish('時間切れ');
     }, 250);

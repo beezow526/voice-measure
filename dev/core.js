@@ -200,15 +200,36 @@
       v = Number(`${prev}${tokens[0].text}`); // 「3」+「5.3」
     }
     if (v === null) return null;
-    // 1尾でも前の記録があれば、それと比べる（稚魚の記録で「4」→「1.2」（体長 4・体重 1.2）をつながないように）。
-    // 1尾目は比べる相手がないのでつなぐ（確定後の読み上げで気づいたら「とりけし」で直す）
+    return joinPlausible(session, field, prev, v) ? v : null;
+  }
+
+  // 1けたの数字と続きをつないでよいか。
+  // 1尾でも前の記録があれば、それと比べる（稚魚の記録で「4」→「1.2」（体長 4・体重 1.2）をつながないように）。
+  // 1尾目は比べる相手がないのでつなぐ（確定後の読み上げで気づいたら「とりけし」で直す）
+  function joinPlausible(session, field, prev, v) {
     const others = session.rows.map((r) => r.values[field.key]).filter((x) => typeof x === 'number' && x > 0);
-    if (others.length) {
-      const med = median(others);
-      const normal = (x) => x <= med * VALUE_RATIO && x >= med / VALUE_RATIO;
-      if (normal(prev) || !normal(v)) return null;
-    }
-    return v;
+    if (!others.length) return true;
+    const med = median(others);
+    const normal = (x) => x <= med * VALUE_RATIO && x >= med / VALUE_RATIO;
+    return !normal(prev) && normal(v);
+  }
+
+  // 1回の聞き取りの中で「2 8.5」のように分かれた数字をつなぐ（28.5）。
+  // iPhone は「にーはちてんご」を「2 8.5」と書くことがある（「にじゅうはちてんご」なら 28.5 になる）。
+  // 別々に届いたとき（「2」→「8.5」）の joinDigit と同じ決まり：長さ・重さの項目だけ、1けた＋1けた（小数あり）だけ
+  const DASH = /^[ー\-‐−–—―~〜・]+$/;
+  function joinSplitDigit(session, field, tokens, i) {
+    if (field.type !== 'number' || (field.kind !== 'length' && field.kind !== 'weight')) return null;
+    let j = i;
+    while (j < tokens.length && tokens[j].type !== 'num') j++;
+    const a = tokens[j];
+    if (!a || a.unit || !/^\d$/.test(a.text)) return null;
+    let k = j + 1;
+    while (k < tokens.length && tokens[k].type === 'word' && DASH.test(tokens[k].text)) k++;
+    const b = tokens[k];
+    if (!b || b.type !== 'num' || !/^\d(?:\.\d+)?$/.test(b.text)) return null;
+    const v = P.convertUnit(Number(`${a.text}${b.text}`), b.unit, field.unit);
+    return joinPlausible(session, field, a.value, v) ? { value: v, next: k + 1 } : null;
   }
 
   function tryMerge(session, raw, events) {
@@ -451,7 +472,7 @@
     const pre = matchFieldPrefix(session, raw);
     if (pre) {
       tokens = P.tokenize(pre.rest);
-      const r = pre.field.type === 'text' ? { value: pre.rest.trim(), next: tokens.length } : consume(pre.field, tokens, 0);
+      const r = pre.field.type === 'text' ? { value: pre.rest.trim(), next: tokens.length } : (joinSplitDigit(session, pre.field, tokens, 0) || consume(pre.field, tokens, 0));
       if (!r) {
         events.push({ type: 'error', message: `${pre.field.label}の値が聞き取れません`, heard: raw });
         return events;
@@ -469,7 +490,7 @@
     while (i < tokens.length) {
       const f = nextField(session);
       if (!f || f.type === 'text') break;
-      const r = consume(f, tokens, i);
+      const r = joinSplitDigit(session, f, tokens, i) || consume(f, tokens, i);
       if (!r) break;
       setValue(session, f.key, r.value);
       events.push({ type: 'set', key: f.key, label: f.label, value: r.value });
