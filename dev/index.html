@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b5e7a">
+  <title>ギョルバチョフ書記長</title>
+  <link rel="stylesheet" href="style.css?v=2026-12-26a">
+</head>
+<body>
+
+<!-- パスワードの画面（1回通れば、この端末では次から出ない） -->
+<section id="login" class="screen">
+  <header class="bar"><h1>ギョルバチョフ書記長</h1></header>
+  <main class="pad">
+    <form id="loginForm">
+      <label>パスワード
+        <input id="loginPass" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="big primary" id="btnLogin">次へ</button>
+      <p id="loginMsg" class="warn"></p>
+    </form>
+  </main>
+</section>
+
+<!-- はじめの画面 -->
+<section id="home" class="screen" hidden>
+  <header class="bar"><h1>ギョルバチョフ書記長</h1></header>
+  <main class="pad">
+    <button id="btnNew" class="big primary">＋ 新しく記録を始める</button>
+    <button class="big" data-help>📖 使い方</button>
+    <h2>これまでの記録</h2>
+    <p id="noSessions" class="muted">まだありません</p>
+    <ul id="sessionList" class="cards"></ul>
+
+    <p id="appVersion" class="muted small"></p>
+    <p id="srWarn" class="warn" hidden>この端末のブラウザは音声認識に対応していません。Android は Chrome、iPhone / iPad は Safari で開いてください。</p>
+  </main>
+</section>
+
+<!-- 使い方（はじめて開いたときに自動で出る。はじめの画面・記録の準備の画面からも開ける） -->
+<section id="help" class="screen" hidden>
+  <header class="bar"><button class="back" id="helpBack">←</button><h1>使い方</h1></header>
+  <main class="pad help">
+    <p class="lead">魚の体長・体重などを<b>声で言うだけで記録</b>できるアプリです。言った数字は画面に大きく出て、Google ドライブのスプレッドシートに保存されます。記録係がいなくても、1人で測定できます。</p>
+
+    <div class="steps">
+      <div class="step"><span class="num">1</span><div><b>記録の準備</b><br>所属・測定者・記録名を入れ、記録する項目を選ぶ</div></div>
+      <div class="step"><span class="num">2</span><div><b>🎤 を押して話す</b><br>「にじゅうごてんさん」「さんびゃくじゅうに」と数字を言う</div></div>
+      <div class="step"><span class="num">3</span><div><b>自動で保存</b><br>1尾ごとにピッと鳴る。スプレッドシートに自動で送られる</div></div>
+    </div>
+
+    <details class="box" open>
+      <summary>測る前に確かめること</summary>
+      <ul>
+        <li><b>ブラウザ</b>：Android とパソコンは <b>Chrome</b>、iPhone・iPad は <b>Safari</b> で開く（パソコンの Edge は聞き取りが不安定なことがあり、Firefox は使えません。iPhone の Chrome では音声認識が使えないことがあります）</li>
+        <li><b>インターネット</b>：音声認識に必要です。電波が切れても記録は端末に残り、つながったときに送られます</li>
+        <li><b>省電力モードを切る</b>：省電力モード（iPhone はバッテリーが黄色）のままだと、画面が暗くなってしまいます。電池が少ないときは充電しながら使ってください</li>
+        <li><b>マイク</b>：ポンプやブロワーの音があると聞き取りにくくなります。口元に近いマイク（Bluetooth のヘッドセットなど）があると、かなり良くなります</li>
+        <li><b>置き場所</b>：タブレットは防水ケースに入れ、測る人から見える位置に置きます</li>
+      </ul>
+    </details>
+
+    <details class="box">
+      <summary>1. 記録の準備をする</summary>
+      <ol>
+        <li>はじめの画面で「<b>＋ 新しく記録を始める</b>」を押す</li>
+        <li><b>所属</b>（RF社員・マリン社員）を選ぶ。記録はその所属のフォルダに保存されます</li>
+        <li><b>日付・測定者・記録名</b>（水槽・ロットなど）を入れる。スプレッドシートの名前は「日付_記録名_測定者」になります</li>
+        <li><b>記録する項目</b>にチェックを付け、<b>話す順番</b>に ↑↓ で並べる（例：体長 → 体重）
+          <ul>
+            <li>用意してある項目：識別番号・性別・全長・体長・尾叉長・体重。長さは cm / mm、重さは g / kg を選べます</li>
+            <li>ほかの項目は「＋ 項目を追加する」で作れます</li>
+          </ul>
+        </li>
+        <li>「<b>測定を始める</b>」を押す</li>
+      </ol>
+      <p class="muted">2回目からは前回の設定が入った状態で始まるので、そのまま「測定を始める」を押せます。</p>
+    </details>
+
+    <details class="box">
+      <summary>2. 声で記録する</summary>
+      <ol>
+        <li>「<b>🎤 聞き取り開始</b>」を押す。はじめてのときはマイクの使用を聞かれるので「<b>許可</b>」を押す</li>
+        <li><b>黄色の枠</b>の項目に入る数字を言う。入ると次の項目に枠が移ります</li>
+        <li>全部の項目がそろうと、1尾分が確定して<b>ピッ</b>と鳴り、値を読み上げます。続けて次の魚を測ります</li>
+      </ol>
+      <ul>
+        <li>1尾分なら1回で続けて言っても大丈夫です（例：「25.3　312」）。<b>2尾分を続けて言うと、2尾目は入りません</b>（1尾目を記録して「続きは入っていません」と知らせるので、2尾目を言い直してください）</li>
+        <li>最後の数字を言ってから約1.5秒で確定します。言いよどんでも（「さんびゃく…じゅうに」「さん…ご てん さん」）1つの数字にまとめます</li>
+        <li><b>数字は「さんじゅうご てん さん」のようにまとめて読む</b>と、途中で分かれにくくなります（「さん、ご、てん、さん」と1けたずつ読むと分かれやすい）</li>
+        <li><b>7 は「なな」</b>と言ってください（「いち」と「しち」は聞き間違えやすいため）</li>
+        <li>話す声が聞こえた文字は「聞き取り：」の欄に出ます。おかしいときはここを見てください</li>
+      </ul>
+      <table class="saytable">
+        <thead><tr><th>言うこと</th><th>何が起きるか</th></tr></thead>
+        <tbody>
+          <tr><td>「25.3」「にじゅうごてんさん」</td><td>黄色の枠の項目に入る</td></tr>
+          <tr><td>「1.2キロ」「253ミリ」</td><td>単位を直して入る（1200 g、25.3 cm）</td></tr>
+          <tr><td>「オス」「メス」「不明」</td><td>性別に入る（「押す」「押忍」のように聞き間違えられてもオスになります）</td></tr>
+          <tr><td>識別番号で「123」「いちにさん」</td><td>識別番号に 123 が入る</td></tr>
+          <tr><td>識別番号で「タグ落ち」</td><td>識別番号に「タグ落ち」が入る（「タグなし」「メモ タグ落ち」でも同じ。「田子内」のように聞き間違えられても大丈夫。うまく入らないときは「<b>ロスト</b>」「<b>番号なし</b>」と言う）</td></tr>
+          <tr><td>「体重 312」</td><td>言った項目に入る（順番を飛ばせる）</td></tr>
+          <tr><td>「とりけし」</td><td>直前の値を消す（前の魚にも戻れる）</td></tr>
+          <tr><td>「なし」</td><td>今の項目を空欄にして次へ</td></tr>
+          <tr><td>「つぎ」</td><td>残りを空欄にして、この魚を確定</td></tr>
+          <tr><td>「メモ 尾びれに傷」</td><td>今の魚にメモを付ける（「デモ 尾びれに傷」のように聞き間違えられてもメモになります）</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">声のほかに、画面の欄に手で数字を入れたり、下のボタン（取り消し・空欄で次へ・この魚を確定）を押したりもできます。</p>
+    </details>
+
+    <details class="box">
+      <summary>3. 間違えたとき・おかしな値のとき</summary>
+      <ul>
+        <li>言い間違えたら「<b>とりけし</b>」と言って、言い直す</li>
+        <li><b>識別番号が、同じ記録の前の魚と同じ</b>とき（重複）は、言った時点でブザーが鳴り、「217は、ナンバー1と重複しています」と読み上げ、画面にも出ます。タグを見直して、違っていれば「とりけし」で言い直してください。そのまま記録すると、重なった両方の行に「識別番号がNo.1と重複」のような印が付きます（スプレッドシートの「要確認」の列にも入ります。行を直したり消したりして重複がなくなれば、印も消えます）。「タグ落ち」と空欄は重複とみなしません。<b>「217」と「0217」は別の番号</b>として扱うので、0 から始まるタグは「ぜろ」から読んでください</li>
+        <li>右の一覧の<b>行をタップ</b>すると、値やメモを直したり、行を消したりできます</li>
+        <li>5尾以上記録すると、ほかの魚と比べて<b>けた違いの値</b>や<b>体長のわりに重すぎる・軽すぎる値</b>に赤い印が付き、ブザーで知らせます。測り直すか、行をタップして直してください</li>
+      </ul>
+    </details>
+
+    <details class="box">
+      <summary>4. 画面の右上の表示</summary>
+      <ul>
+        <li><b>✓ 送信済み</b>：スプレッドシートに保存されています</li>
+        <li><b>未送信</b>：まだ送れていません。記録は端末に残っているので消えません。電波のある所で「今すぐ送信」を押してください</li>
+        <li><b>☀ 画面ON</b>：測定のあいだ、画面が暗くならないようにしています。この表示が出ていないとき、注意の文が出たときは、省電力モードを切ってください</li>
+      </ul>
+    </details>
+
+    <details class="box">
+      <summary>5. 測り終わったら</summary>
+      <ul>
+        <li>左上の <b>←</b> を押すと、はじめの画面に戻り、記録が送られます</li>
+        <li>はじめの画面の「これまでの記録」から、<b>続ける</b>（続きを測る）・<b>シートを開く</b>（スプレッドシートを見る）・<b>CSV保存</b>（端末に控えを取る）ができます</li>
+        <li>「消す」は<b>この端末から</b>消すだけです。スプレッドシートの記録は残ります（未送信の変更がある場合は、送ってから消してください）</li>
+      </ul>
+    </details>
+
+    <details class="box">
+      <summary>6. 記録の保存先</summary>
+      <ul>
+        <li><b>所属ごとの Google ドライブのフォルダ</b>に保存されます。記録の準備で選んだ所属で決まります。所属を間違えると、別のフォルダに入るので気をつけてください
+          <ul>
+            <li><b>RF社員</b>：共有ドライブ「02_00_研究開発部_共通」の中の「<a href="https://drive.google.com/drive/folders/1uc9r685rEpl0bKcX5N4TqQfrvFS__Vjt" target="_blank" rel="noopener">114514_音声野帳保存先</a>」。研究開発部のどの拠点の人も見られます<br><span class="muted">（2026年11月30日より前に始めた記録は、前の保存先「【保存】114514_音声野帳出力」にあります。前に始めた記録を「続ける」で測ったときも、前の保存先のファイルに書き足されます）</span></li>
+            <li><b>マリン社員</b>：「【外部共有】マリンテック_RF共有フォルダ」の中の「<a href="https://drive.google.com/drive/folders/1I1AHxPX9P0Cfn2hq9kEvV-NbvdvA8Xgt" target="_blank" rel="noopener">【保存先】音声野帳出力</a>」</li>
+          </ul>
+          <span class="muted">（フォルダ名を押すと開きます。開けるのは、そのフォルダを共有されている人だけです）</span>
+        </li>
+        <li><b>記録1つにつき、スプレッドシートが1つ</b>できます。名前は「<b>日付_記録名_測定者</b>」です（例：2026-11-06_中棟1 ヒラメ_長谷川）</li>
+        <li>中の「<b>記録</b>」シートに、<b>1尾が1行</b>で入ります。列は、日付・記録名・測定者・No・選んだ項目（単位つき）・メモ・要確認・記録時刻です。日付はその魚を記録した日です</li>
+        <li>「続ける」で続きを測ると、<b>同じファイル</b>に書き足されます。アプリで直した値や消した行も、そのままファイルに反映されます</li>
+        <li>ファイルは、そのフォルダを共有されている人が見られます。はじめの画面の「<b>シートを開く</b>」からも開けます</li>
+      </ul>
+      <p class="warn small">⚠ スプレッドシートを手で直しても、そのあとアプリから送ると、アプリの内容で書き直されます。値を直すときはアプリで直すか、測り終わってから（もうアプリで続けない記録で）直してください。</p>
+      <p class="muted">記録は、送る前にまず<b>この端末の中</b>にも保存されます。ブラウザの履歴やWebサイトのデータを消すと、端末の中の記録は消えます（送信済みの分はスプレッドシートに残ります）。念のため控えがほしいときは「CSV保存」で端末にファイルとして保存できます。</p>
+    </details>
+
+    <details class="box">
+      <summary>うまくいかないとき</summary>
+      <dl>
+        <dt>iPhone で「聞き取りを始められません」「マイクが使えません」と出る</dt>
+        <dd>Safari でマイクを許可していても、iPhone の<b>音声入力</b>が切られていると使えません（Safari の音声認識は、iPhone の音声入力を使っているため）。「設定」→「一般」→「キーボード」→「<b>音声入力</b>」をオンにしてください。直らなければ、「設定」→「プライバシーとセキュリティ」→「音声認識」で Safari をオン、「スクリーンタイム」→「コンテンツとプライバシーの制限」→「許可されたアプリ」で「Siri と音声入力」をオンにします。会社から配られた iPhone では、管理の設定で止められていることがあります。変えたら、Safari のタブを閉じて開き直してください。</dd>
+        <dt>声が入らない・🎤 を押しても反応しない</dt>
+        <dd>マイクの使用を「許可」したか確かめてください。iPhone は Safari で開いてください。周りがうるさいときは、口元のマイクを使うか、端末に近づいて話してください。</dd>
+        <dt>数字が違って入る</dt>
+        <dd>「とりけし」で消して、はっきり言い直してください。7 は「なな」、小数点は「てん」と言います。</dd>
+        <dt>画面が暗くなる</dt>
+        <dd>省電力モードを切ってください。それでも暗くなるときは、端末の設定で自動ロックまでの時間を長くしてください。</dd>
+        <dt>「未送信」のまま</dt>
+        <dd>電波のある所で「今すぐ送信」を押してください。送れるまで、記録は端末に残っています。</dd>
+        <dt>Android で「ピロン」と鳴る</dt>
+        <dd>聞き取りを始めるたびに Android が鳴らす音です。アプリからは消せません。そのまま使えます。</dd>
+        <dt>直ったと聞いたのに、前と変わらない</dt>
+        <dd>はじめの画面の下にある「版」の番号を確かめて、ページを再読み込みしてください。それでも変わらなければ、タブを閉じて開き直してください。</dd>
+      </dl>
+    </details>
+
+    <button class="big primary" id="helpDone">はじめる</button>
+  </main>
+</section>
+
+<!-- 何を記録するかを決める画面 -->
+<section id="setup" class="screen" hidden>
+  <header class="bar"><button class="back" data-go="home">←</button><h1>記録の準備</h1><button class="barbtn" data-help>📖 使い方</button></header>
+  <main class="pad">
+    <h2 class="first">所属 <small class="muted">（記録の保存先が変わります）</small></h2>
+    <div id="orgChoice" class="seg" role="radiogroup">
+      <button type="button" data-org="rf" role="radio">RF社員</button>
+      <button type="button" data-org="marine" role="radio">マリン社員</button>
+    </div>
+    <div class="grid2">
+      <label>日付 <input id="metaDate" type="date"></label>
+      <label>測定者 <input id="metaMeasurer" type="text" placeholder="例：長谷川"></label>
+    </div>
+    <label>記録名（水槽・ロットなど）<input id="metaName" type="text" placeholder="例：中棟1 ヒラメ"></label>
+
+    <h2>記録する項目 <small class="muted">（話す順番に並べます）</small></h2>
+    <ul id="fieldList" class="fields"></ul>
+    <details class="box">
+      <summary>＋ 項目を追加する</summary>
+      <div class="grid2">
+        <label>項目名 <input id="newLabel" type="text" placeholder="例：生殖腺重量"></label>
+        <label>種類
+          <select id="newType">
+            <option value="number">数値</option>
+            <option value="choice">選択（例：良・普・不良）</option>
+            <option value="id">番号・記号</option>
+            <option value="text">文字（言ったまま）</option>
+          </select>
+        </label>
+        <label>単位 <input id="newUnit" type="text" placeholder="例：g"></label>
+        <label>選択肢（, で区切る）<input id="newOptions" type="text" placeholder="例：良,普,不良"></label>
+      </div>
+      <button id="btnAddField">追加</button>
+    </details>
+
+    <h2>オプション</h2>
+    <label class="check"><input id="optReadback" type="checkbox" checked> 1尾ごとに値を読み上げる</label>
+    <label class="check"><input id="optCheck" type="checkbox" checked> おかしそうな値（けた違い・体長のわりに重い／軽い）を知らせる</label>
+
+    <button id="btnStart" class="big primary">測定を始める</button>
+  </main>
+</section>
+
+<!-- 測定の画面 -->
+<section id="measure" class="screen" hidden>
+  <header class="bar">
+    <button class="back" id="btnLeave">←</button>
+    <h1 id="mTitle"></h1>
+    <span id="awakeState" class="sync" hidden>☀ 画面ON</span>
+    <span id="syncState" class="sync"></span>
+  </header>
+  <main class="measure">
+    <div class="left">
+      <div class="fishcard">
+        <div class="fishno">No.<span id="curNo">1</span></div>
+        <div id="curFields" class="curfields"></div>
+        <div id="curMemo" class="memo" hidden></div>
+      </div>
+      <div id="banner" class="banner" hidden></div>
+      <div class="heard"><span class="muted">聞き取り：</span><span id="heard">—</span></div>
+      <div class="controls">
+        <button id="btnMic" class="mic">🎤 聞き取り開始</button>
+        <button id="btnUndo">取り消し</button>
+        <button id="btnSkip">空欄で次へ</button>
+        <button id="btnCommit">この魚を確定</button>
+      </div>
+      <p id="awakeNote" class="warn small" hidden></p>
+      <p class="hint muted">話し方：数字だけ言えば上から順に入ります。「とりけし」「なし」「つぎ」「メモ ○○」「体重 312」のようにも言えます。7 は「なな」と読んでください。</p>
+    </div>
+    <div class="right">
+      <div class="listhead"><span><b id="countRows">0</b> 尾</span>
+        <span><button id="btnCsv">CSV保存</button> <button id="btnSyncNow">今すぐ送信</button></span></div>
+      <div class="tablewrap"><table id="rowsTable"><thead></thead><tbody></tbody></table></div>
+    </div>
+  </main>
+</section>
+
+<!-- 行を直すダイアログ -->
+<dialog id="editDlg">
+  <form method="dialog" id="editForm">
+    <h2>No.<span id="editNo"></span> を直す</h2>
+    <div id="editFields"></div>
+    <label>メモ <input id="editMemo" type="text"></label>
+    <div class="row spread">
+      <button value="delete" id="btnDelRow" class="danger">この行を消す</button>
+      <span><button value="cancel">やめる</button> <button value="save" class="primary">保存</button></span>
+    </div>
+  </form>
+</dialog>
+
+<script src="nosleep-media.js?v=2026-12-26a"></script>
+<script src="parse.js?v=2026-12-26a"></script>
+<script src="core.js?v=2026-12-26a"></script>
+<script src="app.js?v=2026-12-26a"></script>
+</body>
+</html>
