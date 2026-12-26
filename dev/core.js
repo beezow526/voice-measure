@@ -231,9 +231,18 @@
     while (k < tokens.length && tokens[k].type === 'word' && DASH.test(tokens[k].text)) k++;
     const b = tokens[k];
     if (!b || b.type !== 'num' || !(multi ? /^\d\.\d+$/ : /^\d(?:\.\d+)?$/).test(b.text)) return null;
-    if (multi && !session.rows.some((r) => typeof r.values[field.key] === 'number' && r.values[field.key] > 0)) return null;
     const v = P.convertUnit(Number(`${a.text}${b.text}`), b.unit, field.unit);
-    return joinPlausible(session, field, a.value, v) ? { value: v, next: k + 1 } : null;
+    const joined = { value: v, next: k + 1 };
+    if (multi && !session.rows.some((r) => typeof r.values[field.key] === 'number' && r.values[field.key] > 0)) {
+      // 1尾目（くらべる魚がいない）でも、次のときはつなぐ（2026-12-26 の iPhone の記録で起きた）
+      const rest = session.fields.filter((fd) => fd.key !== field.key && !isFilled(session.current, fd.key));
+      // ・この魚の最後の項目（「42 6.5」の 6.5 は、次の魚の識別番号にはなりえない。分けると「続きは入っていません」がくり返される）
+      if (!rest.length) return joined;
+      // ・次の項目が同じ種類（全長→体長）で、後ろの数字が小さすぎる（「48 2.5」で体長 2.5 は全長 48 にくらべてありえない）
+      if (rest[0].kind === field.kind && b.value < a.value / VALUE_RATIO) return joined;
+      return null;
+    }
+    return joinPlausible(session, field, a.value, v) ? joined : null;
   }
 
   function tryMerge(session, raw, events) {
